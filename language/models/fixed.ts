@@ -87,8 +87,13 @@ export function parseCLine(lineNumber: number, lineIndex: number, content: strin
 const LIKE_NUMERIC_TYPES = [`PACKED`, `ZONED`, `BINDEC`, `INT`, `UNS`];
 const LIKE_ADJUSTABLE_TYPES = [`CHAR`, `UCS2`, `GRAPH`, ...LIKE_NUMERIC_TYPES];
 const LIKE_TYPES = [...LIKE_ADJUSTABLE_TYPES, `IND`, `DATE`, `TIME`, `TIMESTAMP`, `POINTER`];
-/** Types that the compiler rejects as factor 2 of `*LIKE DEFINE` (RNF7562 for varying fields, RNF7546 for float fields) */
-const LIKE_INVALID_TYPES = [`VARCHAR`, `VARUCS2`, `VARGRAPH`, `FLOAT`];
+/** Keywords that the result field of `*LIKE DEFINE` inherits along with the data type */
+const LIKE_INHERITED_KEYWORDS = [`PROCPTR`, `DATFMT`, `TIMFMT`];
+/**
+ * Types that the compiler rejects as factor 2 of `*LIKE DEFINE`:
+ * RNF7562 for varying fields, RNF7546 for float fields and RNF7587 for objects
+ */
+const LIKE_INVALID_TYPES = [`VARCHAR`, `VARUCS2`, `VARGRAPH`, `VARYING`, `FLOAT`, `OBJECT`, `CLASS`];
 
 /**
  * Whether the keywords already give the field a data type
@@ -119,7 +124,13 @@ export function getLikeDefineType(referenceKeywords: Keywords, adjustment?: stri
 	if (!sourceType) return;
 
 	const value = referenceKeywords[sourceType];
-	if (typeof value !== `string`) return { [sourceType]: value };
+	if (typeof value !== `string`) {
+		// A procedure pointer stays a procedure pointer, and dates and times keep their format.
+		// The CCSID is not inherited: the compiler uses the module default.
+		// The keywords keep the order of the referenced field, so both fields are described the same way
+		const inherited = keys.filter(key => key === sourceType || LIKE_INHERITED_KEYWORDS.includes(key.toUpperCase()));
+		return Object.fromEntries(inherited.map(key => [key, referenceKeywords[key]]));
+	}
 
 	const isNumeric = LIKE_NUMERIC_TYPES.includes(sourceType.toUpperCase());
 	const type = isNumeric ? (isSubfield ? `ZONED` : `PACKED`) : sourceType;
@@ -245,7 +256,12 @@ export function getPrettyType(lineData: { type: string, keywords: Keywords, len:
 			}
 			break;
 		case `C`:
-			outType = `Ucs2` + `(` + lineData.len + `)`;
+			if (Number(lineData.keywords[`VARYING`]) >= 0) {
+				outType = `Varucs2`;
+			} else {
+				outType = `Ucs2`;
+			}
+			outType += `(` + lineData.len + `)`;
 			break;
 		case `D`:
 			outType = `Date`;
@@ -314,7 +330,10 @@ export function getPrettyType(lineData: { type: string, keywords: Keywords, len:
 			break;
 		case `Z`:
 			outType = `Timestamp`;
-			outType += `(` + length + `)`;
+			// Without a length entry the timestamp has the default 6 fractional seconds
+			if (lineData.len) {
+				outType += `(` + length + `)`;
+			}
 			break;
 		case `*`:
 			outType = `Pointer`;

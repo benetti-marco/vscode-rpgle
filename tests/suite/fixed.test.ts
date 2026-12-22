@@ -1704,3 +1704,124 @@ test(`*LIKE DEFINE of a field already defined with a length adjustment`, async (
 	const myProc = assertFound(cache.find(`MyProc`), `MyProc`);
 	expect(assertFound(myProc.scope?.find(`LocAdj`), `LocAdj`).keyword).toEqual({ CHAR: `14` });
 });
+
+test(`*LIKE DEFINE of every factor 2 data type`, async () => {
+	// Verification program compiled on IBM i (V7R5 cross-reference): RNF7562 for the varying fields,
+	// RNF7546 for float, RNF7587 for the object (all **UNDEF**), and no DEFINE diagnostic for the other 14 cases.
+	// Numeric results are P(n,d), SRCSTAMP/NEWSTAMP are Z(26) and NEWPROCPTR is *(16) PROCPTR
+	const lines = [
+		`     H DFTACTGRP(*NO) ACTGRP(*NEW)`,
+		`     D* LIKETEST - Compile only. Some DEFINE errors are expected.`,
+		`     D* COZTEST/QRPGLESRC(DATATYPES) host test, 2026-12-22.`,
+		`     D* RNF7562 on 31, 33, 35. RNF7546 on 41. RNF7587 on 48.`,
+		`     D* No DEFINE diagnostic on the other 14 cases.`,
+		`     D* Factor 2 sources. Each Src field has one New result below.`,
+		`     D SrcChar         S             12A`,
+		`     D SrcVarChar      S             12A   VARYING`,
+		`     D SrcGraph        S             12G`,
+		`     D SrcVarGraph     S             12G   VARYING`,
+		`     D SrcUcs2         S             12C`,
+		`     D SrcVarUcs2      S             12C   VARYING`,
+		`     D SrcPacked       S              9P 2`,
+		`     D SrcZoned        S              9S 2`,
+		`     D SrcBinDec       S              9B 2`,
+		`     D SrcInt          S             10I 0`,
+		`     D SrcUns          S             10U 0`,
+		`     D SrcFloat        S              8F`,
+		`     D SrcInd          S               N`,
+		`     D SrcDate         S               D`,
+		`     D SrcTime         S               T`,
+		`     D SrcStamp        S               Z`,
+		`     D SrcPtr          S               *`,
+		`     D SrcProcPtr      S               *   PROCPTR`,
+		`     D SrcObject       S               O   CLASS(*JAVA:'java.lang.String')`,
+		``,
+		`     C                   MOVE      *ON           *INLR`,
+		``,
+		`     C* No length adjustments. Check each result in the listing.`,
+		`     C     *LIKE         DEFINE    SrcChar       NewChar`,
+		`     C     *LIKE         DEFINE    SrcVarChar    NewVarChar`,
+		`     C     *LIKE         DEFINE    SrcGraph      NewGraph`,
+		`     C     *LIKE         DEFINE    SrcVarGraph   NewVarGraph`,
+		`     C     *LIKE         DEFINE    SrcUcs2       NewUcs2`,
+		`     C     *LIKE         DEFINE    SrcVarUcs2    NewVarUcs2`,
+		`     C     *LIKE         DEFINE    SrcPacked     NewPacked`,
+		`     C     *LIKE         DEFINE    SrcZoned      NewZoned`,
+		`     C     *LIKE         DEFINE    SrcBinDec     NewBinDec`,
+		`     C     *LIKE         DEFINE    SrcInt        NewInt`,
+		`     C     *LIKE         DEFINE    SrcUns        NewUns`,
+		`     C     *LIKE         DEFINE    SrcFloat      NewFloat`,
+		`     C     *LIKE         DEFINE    SrcInd        NewInd`,
+		`     C     *LIKE         DEFINE    SrcDate       NewDate`,
+		`     C     *LIKE         DEFINE    SrcTime       NewTime`,
+		`     C     *LIKE         DEFINE    SrcStamp      NewStamp`,
+		`     C     *LIKE         DEFINE    SrcPtr        NewPtr`,
+		`     C     *LIKE         DEFINE    SrcProcPtr    NewProcPtr`,
+		`     C     *LIKE         DEFINE    SrcObject     NewObject`,
+		`     C                   SETON                                        LR`,
+		`     C                   RETURN`
+	].join(`\n`);
+
+	const cache = assertCache(await parser.getDocs(uri, lines, { ignoreCache: true, withIncludes: true }));
+	const newField = (name: string) => assertFound(cache.find(`New${name}`), `New${name}`).keyword;
+
+	expect(newField(`Char`)).toEqual({ CHAR: `12` });
+	expect(newField(`Graph`)).toEqual({ GRAPH: `12` });
+	expect(newField(`Ucs2`)).toEqual({ UCS2: `12` });
+	expect(newField(`Packed`)).toEqual({ PACKED: `9:2` });
+	expect(newField(`Zoned`)).toEqual({ PACKED: `9:2` });
+	expect(newField(`BinDec`)).toEqual({ PACKED: `9:2` });
+	expect(newField(`Int`)).toEqual({ PACKED: `10:0` });
+	expect(newField(`Uns`)).toEqual({ PACKED: `10:0` });
+	expect(newField(`Ind`)).toEqual({ IND: true });
+	expect(newField(`Date`)).toEqual({ DATE: true });
+	expect(newField(`Time`)).toEqual({ TIME: true });
+	// Without a length entry the timestamp has the default length, Z(26)
+	expect(assertFound(cache.find(`SrcStamp`), `SrcStamp`).keyword).toEqual({ TIMESTAMP: true });
+	expect(newField(`Stamp`)).toEqual({ TIMESTAMP: true });
+	expect(newField(`Ptr`)).toEqual({ POINTER: true });
+	expect(newField(`ProcPtr`)).toEqual({ POINTER: true, PROCPTR: true });
+	// Same keyword order as the referenced field, so the outline shows the same description
+	const srcProcPtr = assertFound(cache.find(`SrcProcPtr`), `SrcProcPtr`).keyword;
+	expect(Object.keys(newField(`ProcPtr`))).toEqual(Object.keys(srcProcPtr));
+
+	// Rejected by the compiler: the result field is left without a type
+	expect(assertFound(cache.find(`SrcVarUcs2`), `SrcVarUcs2`).keyword[`VARUCS2`]).toBe(`12`);
+	for (const name of [`VarChar`, `VarGraph`, `VarUcs2`, `Float`, `Object`]) {
+		expect(newField(name)).toEqual({});
+	}
+});
+
+test(`*LIKE DEFINE inherits date and time formats but not the CCSID`, async () => {
+	// Matches the compiler cross-reference (V7R5): NEWDMY D(8*DMY/), NEWMDYSL D(8*MDY/), NEWHMS T(8*HMS:),
+	// NEWUSA T(8*USA:), NEWUCSC C(12) CCSID(13488) (module default), NEWCHARC A(12)
+	const lines = [
+		`     H DFTACTGRP(*NO) ACTGRP(*NEW)`,
+		`     D SrcDmy          S               D   DATFMT(*DMY)`,
+		`     D SrcMdySl        S               D   DATFMT(*MDY/)`,
+		`     D SrcHms          S               T   TIMFMT(*HMS:)`,
+		`     D SrcUsa          S               T   TIMFMT(*USA)`,
+		`     D SrcUcsC         S             12C   CCSID(1200)`,
+		`     D SrcCharC        S             12A   CCSID(37)`,
+		`     C     *LIKE         DEFINE    SrcDmy        NewDmy`,
+		`     C     *LIKE         DEFINE    SrcMdySl      NewMdySl`,
+		`     C     *LIKE         DEFINE    SrcHms        NewHms`,
+		`     C     *LIKE         DEFINE    SrcUsa        NewUsa`,
+		`     C     *LIKE         DEFINE    SrcUcsC       NewUcsC`,
+		`     C     *LIKE         DEFINE    SrcCharC      NewCharC`,
+		`     C                   SETON                                        LR`,
+	].join(`\n`);
+
+	const cache = assertCache(await parser.getDocs(uri, lines, { ignoreCache: true, withIncludes: true }));
+	const keywordOf = (name: string) => assertFound(cache.find(name), name).keyword;
+
+	for (const name of [`Dmy`, `MdySl`, `Hms`, `Usa`]) {
+		// Same keywords, in the same order, so the outline describes both fields the same way
+		expect(Object.entries(keywordOf(`New${name}`))).toEqual(Object.entries(keywordOf(`Src${name}`)));
+	}
+	expect(keywordOf(`NewDmy`)).toEqual({ DATFMT: `*DMY`, DATE: true });
+	expect(keywordOf(`NewUsa`)).toEqual({ TIMFMT: `*USA`, TIME: true });
+
+	expect(keywordOf(`NewUcsC`)).toEqual({ UCS2: `12` });
+	expect(keywordOf(`NewCharC`)).toEqual({ CHAR: `12` });
+});
