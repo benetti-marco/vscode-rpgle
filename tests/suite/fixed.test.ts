@@ -1517,6 +1517,7 @@ test(`*LIKE DEFINE numeric format and varying fields`, async () => {
 		`     D packer          S              7P 2`,
 		`     D varch           S             10A   Varying`,
 		`     D char            S             12A`,
+		`     D flt             S              8F`,
 		`     D`,
 		`     C     *LIKE         DEFINE    zoner         NewZone1         +3`,
 		`     C     *LIKE         DEFINE    packer        NewPacked1       +7`,
@@ -1524,6 +1525,7 @@ test(`*LIKE DEFINE numeric format and varying fields`, async () => {
 		`     C     *LIKE         DEFINE    packer        NewPacked2`,
 		`     C     *LIKE         DEFINE    varch         NewVar`,
 		`     C     *LIKE         DEFINE    char          NewChar`,
+		`     C     *LIKE         DEFINE    flt           NewFlt`,
 		`     C                   MOVE      *ON           *INLR`,
 		`     C                   return`,
 	].join(`\n`);
@@ -1553,6 +1555,12 @@ test(`*LIKE DEFINE numeric format and varying fields`, async () => {
 
 	const newChar = assertFound(cache.find(`NewChar`), `NewChar`);
 	expect(newChar.keyword).toEqual({ CHAR: `12` });
+
+	// A float field cannot be the source of *LIKE DEFINE either (RNF7562)
+	const flt = assertFound(cache.find(`flt`), `flt`);
+	expect(flt.keyword[`FLOAT`]).toBe(`8`);
+	const newFlt = assertFound(cache.find(`NewFlt`), `NewFlt`);
+	expect(newFlt.keyword).toEqual({});
 });
 
 test(`*LIKE DEFINE completes an untyped data structure subfield as zoned`, async () => {
@@ -1625,4 +1633,74 @@ test(`*LIKE DEFINE resolves factor 2 in the subprocedure scope`, async () => {
 	const copy = assertFound(myProc.scope?.find(`Copy`), `Copy`);
 	expect(copy.keyword).toEqual({ CHAR: `17` });
 	expect(cache.find(`Copy`)).toBeUndefined();
+});
+
+test(`*LIKE DEFINE follows a global LIKE in the global scope`, async () => {
+	const lines = [
+		`     H NOMAIN`,
+		`     D Base            S              5A`,
+		`     D AliasFld        S                   LIKE(Base)`,
+		`     P MyProc          B`,
+		`     D Base            S             15A`,
+		`     C     *LIKE         DEFINE    AliasFld      Copy_P           +2`,
+		`     C     *LIKE         DEFINE    LaterFld      Later_P          +2`,
+		`     P                 E`,
+		`     D LaterFld        S                   LIKE(Base)`,
+	].join(`\n`);
+
+	const cache = assertCache(await parser.getDocs(uri, lines, { ignoreCache: true, withIncludes: true }));
+
+	const myProc = assertFound(cache.find(`MyProc`), `MyProc`);
+	const copy = assertFound(myProc.scope?.find(`Copy_P`), `Copy_P`);
+	expect(copy.keyword).toEqual({ CHAR: `7` });
+	const later = assertFound(myProc.scope?.find(`Later_P`), `Later_P`);
+	expect(later.keyword).toEqual({ CHAR: `7` });
+});
+
+test(`VARYING length in from/to notation excludes the length prefix`, async () => {
+	const lines = [
+		`     D myDs            DS`,
+		`     D  vFrom                  1     12A   Varying`,
+		`     D  vLen                         10A   Varying`,
+		`     D  cFrom                 13     22A`,
+	].join(`\n`);
+
+	const cache = assertCache(await parser.getDocs(uri, lines, { ignoreCache: true, withIncludes: true }));
+
+	const myDs = assertFound(cache.find(`myDs`), `myDs`);
+	// From/to positions include the 2-byte length prefix, a length entry does not
+	expect(assertFound(myDs.subItems.find(sub => sub.name === `vFrom`), `vFrom`).keyword[`VARCHAR`]).toBe(`10`);
+	expect(assertFound(myDs.subItems.find(sub => sub.name === `vLen`), `vLen`).keyword[`VARCHAR`]).toBe(`10`);
+	expect(assertFound(myDs.subItems.find(sub => sub.name === `cFrom`), `cFrom`).keyword[`CHAR`]).toBe(`10`);
+});
+
+test(`*LIKE DEFINE of a field already defined with a length adjustment`, async () => {
+	const lines = [
+		`     H NOMAIN`,
+		`     D wkName          S             10`,
+		`     C     *LIKE         DEFINE    wkName        Adj1             +3`,
+		`     C     *LIKE         DEFINE    Adj1          Adj2             +2`,
+		`     C     *LIKE         DEFINE    Adj2          Adj3             -4`,
+		`     C                   Z-ADD     0             wkAmt             7 2`,
+		`     C     *LIKE         DEFINE    wkAmt         AmtA             +2`,
+		`     C     *LIKE         DEFINE    AmtA          AmtB             +1`,
+		`     C     *LIKE         DEFINE    AmtB          AmtC`,
+		`     P MyProc          B`,
+		`     C     *LIKE         DEFINE    Adj1          LocAdj           +1`,
+		`     P                 E`,
+	].join(`\n`);
+
+	const cache = assertCache(await parser.getDocs(uri, lines, { ignoreCache: true, withIncludes: true }));
+
+	// Each adjustment applies to the length of the field it references, adjustments included
+	expect(assertFound(cache.find(`Adj1`), `Adj1`).keyword).toEqual({ CHAR: `13` });
+	expect(assertFound(cache.find(`Adj2`), `Adj2`).keyword).toEqual({ CHAR: `15` });
+	expect(assertFound(cache.find(`Adj3`), `Adj3`).keyword).toEqual({ CHAR: `11` });
+	expect(assertFound(cache.find(`AmtA`), `AmtA`).keyword).toEqual({ PACKED: `9:2` });
+	expect(assertFound(cache.find(`AmtB`), `AmtB`).keyword).toEqual({ PACKED: `10:2` });
+	expect(assertFound(cache.find(`AmtC`), `AmtC`).keyword).toEqual({ PACKED: `10:2` });
+
+	// A subprocedure can reference a global field defined with an adjustment
+	const myProc = assertFound(cache.find(`MyProc`), `MyProc`);
+	expect(assertFound(myProc.scope?.find(`LocAdj`), `LocAdj`).keyword).toEqual({ CHAR: `14` });
 });

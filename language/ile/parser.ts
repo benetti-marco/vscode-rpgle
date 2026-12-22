@@ -222,11 +222,15 @@ export default class Parser {
 		let pendingLikeDefines: { def: Declaration, refName: string, adjustment?: string, lookupScopes: Cache[], isSubfield: boolean }[] = [];
 
 		/** Finds a field from the innermost scope (e.g. the subprocedure being parsed) out to the global scope */
-		const findInScopes = (lookupScopes: Cache[], name: string): Declaration | undefined => {
+		const findInScopesAt = (lookupScopes: Cache[], name: string): { def: Declaration, scopeIndex: number } | undefined => {
 			for (let i = lookupScopes.length - 1; i >= 0; i--) {
 				const def = lookupScopes[i].find(name);
-				if (def) return def;
+				if (def) return { def, scopeIndex: i };
 			}
+		};
+
+		const findInScopes = (lookupScopes: Cache[], name: string): Declaration | undefined => {
+			return findInScopesAt(lookupScopes, name)?.def;
 		};
 
 		/**
@@ -236,10 +240,15 @@ export default class Parser {
 		 */
 		const resolveLikeDefine = (refName: string, lookupScopes: Cache[], adjustment: string | undefined, isSubfield: boolean): Keywords | null | undefined => {
 			let name = refName;
+			let scopesInView = lookupScopes;
 			// Follow LIKE chains (e.g. D-spec LIKE keyword) a few levels deep
 			for (let depth = 0; depth < 5; depth++) {
-				const ref = findInScopes(lookupScopes, name);
-				if (!ref) return;
+				const found = findInScopesAt(scopesInView, name);
+				if (!found) return;
+				const ref = found.def;
+				// A LIKE keyword is resolved where its field is declared: a global field
+				// referencing `Base` gets the global `Base`, even when a subprocedure redefines it
+				scopesInView = scopesInView.slice(0, found.scopeIndex + 1);
 
 				// A field still waiting for its own *LIKE DEFINE to resolve: following its
 				// placeholder LIKE would skip its length adjustment, so wait for it instead
