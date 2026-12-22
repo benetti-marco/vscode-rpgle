@@ -87,7 +87,7 @@ export function parseCLine(lineNumber: number, lineIndex: number, content: strin
 const LIKE_NUMERIC_TYPES = [`PACKED`, `ZONED`, `BINDEC`, `INT`, `UNS`];
 const LIKE_ADJUSTABLE_TYPES = [`CHAR`, `UCS2`, `GRAPH`, ...LIKE_NUMERIC_TYPES];
 const LIKE_TYPES = [...LIKE_ADJUSTABLE_TYPES, `IND`, `DATE`, `TIME`, `TIMESTAMP`, `POINTER`];
-/** Types that the compiler rejects as factor 2 of `*LIKE DEFINE` (e.g. RNF7562 for varying fields) */
+/** Types that the compiler rejects as factor 2 of `*LIKE DEFINE` (RNF7562 for varying fields, RNF7546 for float fields) */
 const LIKE_INVALID_TYPES = [`VARCHAR`, `VARUCS2`, `VARGRAPH`, `FLOAT`];
 
 /**

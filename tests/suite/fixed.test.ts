@@ -1556,7 +1556,7 @@ test(`*LIKE DEFINE numeric format and varying fields`, async () => {
 	const newChar = assertFound(cache.find(`NewChar`), `NewChar`);
 	expect(newChar.keyword).toEqual({ CHAR: `12` });
 
-	// A float field cannot be the source of *LIKE DEFINE either (RNF7562)
+	// A float field cannot be the source of *LIKE DEFINE either (RNF7546)
 	const flt = assertFound(cache.find(`flt`), `flt`);
 	expect(flt.keyword[`FLOAT`]).toBe(`8`);
 	const newFlt = assertFound(cache.find(`NewFlt`), `NewFlt`);
